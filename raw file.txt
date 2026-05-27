@@ -1,0 +1,155 @@
+root@node1:~# sudo mkdir /mnt/data
+root@node1:~# cd /mnt/data
+root@node1:/mnt/data# sudo sh -c "echo 'Hello from Kubernetes storage in Node1'> /mnt/data/index.html"
+root@node1:/mnt/data# cat index.html
+Hello from Kubernetes storage in Node1
+root@node1:/mnt/data#
+
+
+root@k8s-master:~# mkdir pv
+root@k8s-master:~# vim pvt-volume_node1.ymal
+root@k8s-master:~# cat pvt-volume_node1.ymal
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: task-pv-volume
+  labels:
+    type: local
+spec:
+  storageClassName: manual
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  hostPath:
+    path: "/mnt/data"
+root@k8s-master:~# kubectl apply -f pvt-volume_node1.ymal
+persistentvolume/task-pv-volume created
+root@k8s-master:~# kubectl get pv
+NAME             CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS      CLAIM   STORAGECLASS   VOLUMEATTRIBUTESCLASS   REASON   AGE
+task-pv-volume   2Gi        RWO            Retain           Available           manual         <unset>                          22s
+root@k8s-master:~# vim pvc_node1.yaml
+root@k8s-master:~# cat pvc_node1.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: task-pv-claim
+spec:
+  storageClassName: manual
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 500Mi
+root@k8s-master:~# kubectl apply -f  pvc_node1.yaml
+persistentvolumeclaim/task-pv-claim created
+root@k8s-master:~# kubectl get pv,pvc
+NAME                              CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM                   STORAGECLASS   VOLUMEATTRIBUTESCLASS   REASON   AGE
+persistentvolume/task-pv-volume   2Gi        RWO            Retain           Bound    default/task-pv-claim   manual         <unset>                          3m27s
+
+NAME                                  STATUS   VOLUME           CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/task-pv-claim   Bound    task-pv-volume   2Gi        RWO            manual         <unset>                 35s
+
+Create Service:
+root@k8s-master:~/pv# kubectl expose pod task-pv-pod --name=task-pv-svc --port=8100 --target-port=80 --type=NodePort
+root@k8s-master:~# vim pv-pod_node1.yaml
+root@k8s-master:~# cat pv-pod_node1.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: task-pv-pod_node1
+spec:
+  volumes:
+    - name: task-pv-storage
+      persistentVolumeClaim:
+        claimName: task-pv-claim
+  containers:
+    - name: task-pv-container
+      image: nginx
+      ports:
+        - containerPort: 80
+          name: "http-server"
+      volumeMounts:
+        - mountPath: "/usr/share/nginx/html"
+          name: task-pv-storage
+root@k8s-master:~# kubectl apply -f pv-pod_node1.yaml
+The Pod "task-pv-pod_node1" is invalid: metadata.name: Invalid value: "task-pv-pod_node1": a lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character (e.g. 'example.com', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*')
+root@k8s-master:~# vim pv-pod_node1.yaml
+root@k8s-master:~# cat pv-pod_node1.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: task-pv-pod-node1
+spec:
+  nodeName: node1
+  volumes:
+    - name: task-pv-storage
+      persistentVolumeClaim:
+        claimName: task-pv-claim
+  containers:
+    - name: task-pv-container
+      image: nginx
+      ports:
+        - containerPort: 80
+          name: "http-server"
+      volumeMounts:
+        - mountPath: "/usr/share/nginx/html"
+          name: task-pv-storage
+root@k8s-master:~# kubectl apply -f pv-pod_node1.yaml
+pod/task-pv-pod-node1 created
+root@k8s-master:~# kubectl get pod
+NAME                             READY   STATUS              RESTARTS        AGE
+nginx-pod                        1/1     Running             4 (2d11h ago)   10d
+nginx1                           1/1     Running             1 (2d11h ago)   6d1h
+nginx123-depoy-7d5b7df79-7f7rh   1/1     Running             1 (2d11h ago)   5d9h
+nginx123-depoy-7d5b7df79-bxssc   1/1     Running             1 (2d11h ago)   5d9h
+nginx123-depoy-7d5b7df79-nnkss   1/1     Running             1 (2d11h ago)   5d3h
+nginx123-depoy-7d5b7df79-nzkvs   1/1     Running             1 (2d11h ago)   5d9h
+nginx123-depoy-7d5b7df79-v5krn   1/1     Running             1 (2d11h ago)   5d3h
+nginx2                           1/1     Running             1 (2d11h ago)   5d10h
+task-pv-pod-node1                0/1     ContainerCreating   0               14s
+root@k8s-master:~#
+
+oot@k8s-master:~# kubectl exec -it pods/task-pv-pod-node1 -- bash
+root@task-pv-pod-node1:/# cd /usr/share/nginx/html/
+root@task-pv-pod-node1:/usr/share/nginx/html# ls
+index.html
+root@task-pv-pod-node1:/usr/share/nginx/html# vim index.html
+root@task-pv-pod-node1:/usr/share/nginx/html# cat index.html
+Hello from Kubernetes storage in Node1 and now edited for test
+root@task-pv-pod-node1:/usr/share/nginx/html# exit
+exit
+root@k8s-master:~# kubectl get pv,pvc,svc
+NAME                              CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS   CLAIM                   STORAGECLASS   VOLUMEATTRIBUTESCLASS   REASON   AGE
+persistentvolume/task-pv-volume   2Gi        RWO            Retain           Bound    default/task-pv-claim   manual         <unset>                          2d15h
+
+NAME                                  STATUS   VOLUME           CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/task-pv-claim   Bound    task-pv-volume   2Gi        RWO            manual         <unset>                 2d15h
+
+NAME                          TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)          AGE
+service/kubernetes            ClusterIP   10.96.0.1        <none>        443/TCP          13d
+service/nginx123-deploy-svc   NodePort    10.103.218.37    <none>        8090:30340/TCP   7d19h
+service/nginx2-svc            NodePort    10.104.13.139    <none>        8079:30277/TCP   8d
+service/task-pv-svc           NodePort    10.100.105.129   <none>        8100:32384/TCP   2d15h
+root@k8s-master:~# cat pv-pod_node1.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: task-pv-pod-node1
+  labels:
+    app: pv-app-node1
+spec:
+  nodeName: node1
+  volumes:
+    - name: task-pv-storage
+      persistentVolumeClaim:
+        claimName: task-pv-claim
+  containers:
+    - name: task-pv-container
+      image: nginx
+      ports:
+        - containerPort: 80
+          name: "http-server"
+      volumeMounts:
+        - mountPath: "/usr/share/nginx/html"
+          name: task-pv-storage
